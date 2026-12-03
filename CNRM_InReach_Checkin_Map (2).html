@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CNRM InReach Check-in Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--navy:#142b3b;--blue:#2563eb;--bg:#f3f6f8;--line:#dce4e9;--muted:#61717d;--green:#16834a;--amber:#a76508;--red:#b42318}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#172b3a}
+header{background:var(--navy);color:white;padding:18px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1{font-size:21px;margin:0 0 3px}header p{margin:0;color:#c5d4df;font-size:13px}
+.wrap{max-width:1500px;margin:auto;padding:18px}
+.toolbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+button,.btn{border:0;border-radius:8px;padding:10px 13px;font-weight:650;cursor:pointer;background:var(--blue);color:white}
+button.secondary{background:white;color:#243746;border:1px solid var(--line)}button.danger{background:#fff1f0;color:var(--red);border:1px solid #ffd4d0}
+input,textarea,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:10px;background:white;color:#172b3a}
+input[type=text]{min-width:220px}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(310px,1fr);gap:14px}
+.panel,.stat{background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panel h2{font-size:15px;margin:0;padding:13px 15px;border-bottom:1px solid var(--line)}
+#map{height:590px;width:100%;background:#e7edf0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.stat{padding:13px 15px}.stat .n{font-size:25px;font-weight:750}.stat .l{color:var(--muted);font-size:12px}
+.side{display:flex;flex-direction:column;gap:14px}.content{padding:14px}
+.hint{color:var(--muted);font-size:12px}.status{display:inline-block;border-radius:99px;padding:3px 8px;font-size:11px;font-weight:700}
+.ok{background:#e7f6ed;color:var(--green)}.stale{background:#fff3d8;color:var(--amber)}.missing{background:#ffebe9;color:var(--red)}
+.person{padding:11px 0;border-bottom:1px solid #edf1f3}.person:last-child{border:0}.person strong{display:block}.person small{color:var(--muted)}
+textarea{width:100%;min-height:125px;resize:vertical}.field{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid #edf1f3;vertical-align:top}th{color:var(--muted);font-weight:650}
+.scroll{max-height:280px;overflow:auto}.notice{background:#eef5ff;border:1px solid #cfe0ff;border-radius:8px;padding:10px 12px;color:#28476b;font-size:12px}
+label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}#map{height:420px}}
+</style>
+</head>
+<body>
+<header><div><h1>CNRM InReach Check-in Map</h1><p>Field crew locations from Garmin inReach email notifications</p></div><span style="font-size:12px;color:#d3e0e8">Local browser dashboard</span></header>
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><div class="n" id="total">0</div><div class="l">Crew detected</div></div>
+    <div class="stat"><div class="n" id="recent">0</div><div class="l">Recent check-ins</div></div>
+    <div class="stat"><div class="n" id="overdue">0</div><div class="l">Overdue (over 4 hours)</div></div>
+    <div class="stat"><div class="n" id="messages">0</div><div class="l">Messages imported</div></div>
+  </div>
+  <div class="toolbar">
+    <button id="gmailBtn">Connect Gmail / Sync</button>
+    <button class="secondary" id="importBtn">Import email files (.eml / .txt)</button>
+    <input id="fileInput" type="file" accept=".eml,.txt,text/plain,message/rfc822" multiple hidden>
+    <button class="secondary" id="exportBtn">Export CSV</button>
+    <button class="danger" id="clearBtn">Clear local data</button>
+  </div>
+  <div class="notice" style="margin-bottom:14px">
+    <strong>Gmail connection:</strong> To enable direct inbox sync, enter a Google OAuth Client ID in the settings panel below. The app requests read-only Gmail access; it does not send, delete, or modify email. You can also paste or import inReach emails without connecting Gmail.
+  </div>
+  <div class="grid">
+    <section class="panel"><h2>Live crew map</h2><div id="map"></div></section>
+    <div class="side">
+      <section class="panel"><h2>Crew status</h2><div class="content" id="crewList"><span class="hint">No check-ins loaded yet. Import an inReach email or connect Gmail.</span></div></section>
+      <section class="panel"><h2>Gmail setup</h2><div class="content">
+        <label for="clientId">Google OAuth Web Client ID</label>
+        <input id="clientId" type="text" style="width:100%" placeholder="123456789-xxxx.apps.googleusercontent.com">
+        <div class="field"><button id="saveClient" class="secondary">Save Client ID</button><label style="display:flex;align-items:center;gap:6px"><input id="hours" type="number" min="1" max="72" value="4" style="width:70px"> overdue after hours</label></div>
+        <p class="hint">Create an OAuth 2.0 Client ID in Google Cloud Console (Web application), add the URL you use to open this file to Authorized JavaScript origins, enable the Gmail API, and add the Gmail read-only scope. OAuth setup is a one-time step.</p>
+        <p class="hint" id="gmailStatus">Gmail is not connected.</p>
+      </div></section>
+      <section class="panel"><h2>Test / paste an inReach email</h2><div class="content">
+        <textarea id="emailText" placeholder="Paste the full email here, including:&#10;011 CNRM sent this message from: Lat 55.293396 Lon -124.419909"></textarea>
+        <div class="field"><button id="parseBtn">Read check-in</button><span class="hint" style="align-self:center">Coordinates are read from the message text.</span></div>
+      </div></section>
+    </div>
+  </div>
+  <section class="panel" style="margin-top:14px"><h2>Check-in history</h2><div class="scroll"><table><thead><tr><th>Crew / device</th><th>Message</th><th>Coordinates</th><th>Email date</th><th>Source</th></tr></thead><tbody id="history"><tr><td colspan="5" class="hint">No messages yet.</td></tr></tbody></table></div></section>
+  <p class="hint">Map tiles are provided by OpenStreetMap. Check-in status is based on the email timestamp when available; otherwise the import time is used. This dashboard is a tracking aid, not a substitute for your organization's formal check-in / emergency-response procedure.</p>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+const $=id=>document.getElementById(id);
+const map=L.map('map').setView([54.5,-125.5],5);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, &copy; OpenStreetMap contributors'}).addTo(map);
+let markers={};
+let records=JSON.parse(localStorage.getItem('cnrm_inreach_records')||'[]');
+let importedCount=records.length, tokenClient=null, accessToken=null;
+$('clientId').value=localStorage.getItem('cnrm_google_client_id')||'';
+$('hours').value=localStorage.getItem('cnrm_overdue_hours')||'4';
+function persist(){localStorage.setItem('cnrm_inreach_records',JSON.stringify(records));render()}
+function parseEmail(raw,source='Paste/import',dateHint=null){
+  const text=raw.replace(/\r/g,' ');
+  const coord=text.match(/Lat(?:itude)?\s*[:=]?\s*(-?\d{1,2}(?:\.\d+)?)\s*(?:,|\s+)\s*Lon(?:gitude)?\s*[:=]?\s*(-?\d{1,3}(?:\.\d+)?)/i);
+  if(!coord)return {error:'Could not find a Lat / Lon coordinate pair in this email.'};
+  const lat=Number(coord[1]),lon=Number(coord[2]);
+  if(Math.abs(lat)>90||Math.abs(lon)>180)return {error:'The coordinates are outside valid GPS ranges.'};
+  const senderMatch=text.match(/([^\n<]{2,80}?)\s+sent this message from:/i);
+  const sender=senderMatch?senderMatch[1].trim().replace(/^.*?View the location.*?:/i,'').trim():'Unknown inReach sender';
+  let message='Check-in';
+  const before=text.split(/View the location or send a reply/i)[0].trim();
+  if(before && before.length<180)message=before.replace(/[\s\\]+/g,' ').trim()||message;
+  const date=dateHint||extractDate(text)||new Date().toISOString();
+  return {sender,message,lat,lon,date,source,id:sender.toLowerCase()+'|'+date+'|'+lat+'|'+lon};
+}
+function extractDate(t){
+ const m=t.match(/(?:Date:|Sent:)\s*([A-Za-z]{3,9},?\s+\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}[^ \n]*|[^\n]+)/i);
+ if(m){const d=new Date(m[1].trim());if(!isNaN(d))return d.toISOString()}
+ return null;
+}
+function addRaw(raw,source,date){const p=parseEmail(raw,source,date);if(p.error)return p;if(!records.some(x=>x.id===p.id)){records.push(p);importedCount++}persist();return p}
+function latestByCrew(){const by={};records.forEach(r=>{if(!by[r.sender]||new Date(r.date)>new Date(by[r.sender].date))by[r.sender]=r});return Object.values(by).sort((a,b)=>a.sender.localeCompare(b.sender))}
+function render(){
+ Object.values(markers).forEach(m=>map.removeLayer(m));markers={};
+ const crew=latestByCrew(),hrs=Math.max(1,Number($('hours').value)||4),now=Date.now();
+ let recent=0,overdue=0;
+ crew.forEach(r=>{
+   const age=(now-new Date(r.date).getTime())/3600000,stale=age>hrs;
+   if(stale)overdue++;else recent++;
+   const color=stale?'#c17b16':'#16834a';
+   const marker=L.circleMarker([r.lat,r.lon],{radius:9,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).addTo(map);
+   marker.bindPopup(`<b>${esc(r.sender)}</b><br>${esc(r.message)}<br>${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}<br>${new Date(r.date).toLocaleString()}`);
+   markers[r.sender]=marker;
+ });
+ $('total').textContent=crew.length;$('recent').textContent=recent;$('overdue').textContent=overdue;$('messages').textContent=records.length;
+ $('crewList').innerHTML=crew.length?crew.map(r=>{const age=(now-new Date(r.date).getTime())/3600000,stale=age>hrs;return `<div class="person"><strong>${esc(r.sender)} <span class="status ${stale?'stale':'ok'}">${stale?'OVERDUE':'RECENT'}</span></strong><small>${esc(r.message)} · ${new Date(r.date).toLocaleString()}<br>${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}</small></div>`}).join(''):'<span class="hint">No check-ins loaded yet.</span>';
+ $('history').innerHTML=records.slice().sort((a,b)=>new Date(b.date)-new Date(a.date)).map(r=>`<tr><td>${esc(r.sender)}</td><td>${esc(r.message)}</td><td>${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}</td><td>${new Date(r.date).toLocaleString()}</td><td>${esc(r.source)}</td></tr>`).join('')||'<tr><td colspan="5" class="hint">No messages yet.</td></tr>';
+ const pts=crew.map(r=>[r.lat,r.lon]);if(pts.length===1)map.setView(pts[0],11);else if(pts.length>1)map.fitBounds(pts,{padding:[30,30],maxZoom:10});
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('parseBtn').onclick=()=>{const r=addRaw($('emailText').value);$('gmailStatus').textContent=r.error||'Check-in added successfully.';if(r.error)alert(r.error)};
+$('importBtn').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=async e=>{let ok=0,fail=0;for(const f of e.target.files){const t=await f.text();const r=addRaw(t,f.name);r.error?fail++:ok++}alert(`Imported ${ok} email(s). ${fail} could not be read.`);e.target.value=''};
+$('hours').onchange=()=>{localStorage.setItem('cnrm_overdue_hours',$('hours').value);render()};
+$('saveClient').onclick=()=>{localStorage.setItem('cnrm_google_client_id',$('clientId').value.trim());$('gmailStatus').textContent='Client ID saved in this browser.'};
+$('clearBtn').onclick=()=>{if(confirm('Clear all locally saved check-in emails?')){records=[];localStorage.removeItem('cnrm_inreach_records');persist()}};
+$('exportBtn').onclick=()=>{const rows=[['Crew','Message','Latitude','Longitude','Date','Source'],...records.map(r=>[r.sender,r.message,r.lat,r.lon,r.date,r.source])];const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='cnrm-inreach-checkins.csv';a.click();URL.revokeObjectURL(a.href)};
+function decodeBody(data){if(!data)return '';try{return decodeURIComponent(escape(atob(data.replace(/-/g,'+').replace(/_/g,'/'))))}catch(e){try{return atob(data.replace(/-/g,'+').replace(/_/g,'/'))}catch(_){return ''}}}
+function getBody(payload){let out='';if(payload.body&&payload.body.data)out+=decodeBody(payload.body.data);(payload.parts||[]).forEach(p=>out+=getBody(p));return out}
+function header(headers,name){return (headers||[]).find(h=>h.name.toLowerCase()===name.toLowerCase())?.value||''}
+async function gmailSync(){
+ const clientId=$('clientId').value.trim();if(!clientId){alert('Enter and save your Google OAuth Web Client ID first.');return}
+ if(!window.google?.accounts?.oauth2){alert('Google sign-in is still loading. Try again in a moment.');return}
+ tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:'https://www.googleapis.com/auth/gmail.readonly',callback:async resp=>{
+   if(resp.error){$('gmailStatus').textContent='Gmail authorization failed: '+resp.error;return}
+   accessToken=resp.access_token;$('gmailStatus').textContent='Connected. Searching Gmail for inReach messages…';
+   try{
+    const q=encodeURIComponent('("inreachlink.com" OR "sent this message from")');
+    const list=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q='+q,{headers:{Authorization:'Bearer '+accessToken}}).then(r=>{if(!r.ok)throw Error('Gmail search failed: '+r.status);return r.json()});
+    let added=0,skipped=0;
+    for(const msg of (list.messages||[])){
+      const full=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/'+msg.id+'?format=full',{headers:{Authorization:'Bearer '+accessToken}}).then(r=>r.json());
+      const body=getBody(full.payload||{}),headers=full.payload?.headers||[];
+      const combined=body+'\n'+header(headers,'Subject');
+      const d=full.internalDate?new Date(Number(full.internalDate)).toISOString():null;
+      const r=addRaw(combined,'Gmail',d);if(r.error)skipped++;else added++;
+    }
+    $('gmailStatus').textContent=`Gmail sync complete: ${added} check-in email(s) read; ${skipped} message(s) skipped.`;
+   }catch(e){$('gmailStatus').textContent=e.message}
+ }});
+ tokenClient.requestAccessToken({prompt:'consent'});
+}
+$('gmailBtn').onclick=gmailSync;
+render();
+</script>
+</body></html>
